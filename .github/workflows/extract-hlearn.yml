@@ -1,0 +1,54 @@
+name: Extract HLearn frontend
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'HLearn-Baghdadi-final-frontend*.zip'
+      - '.github/workflows/extract-hlearn.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate and extract frontend
+        shell: bash
+        run: |
+          python - <<'PY'
+          from pathlib import Path, PurePosixPath
+          import zipfile
+          archives = list(Path('.').glob('HLearn-Baghdadi-final-frontend*.zip'))
+          if not archives:
+              print('No frontend archive uploaded yet.')
+              raise SystemExit(0)
+          if len(archives) != 1:
+              raise SystemExit('Keep exactly one frontend ZIP in repository root.')
+          with zipfile.ZipFile(archives[0]) as z:
+              files = [i for i in z.infolist() if not i.is_dir()]
+              allowed = {'index.html','404.html','README.md','.nojekyll'}
+              for i in files:
+                  p = PurePosixPath(i.filename)
+                  if p.is_absolute() or '..' in p.parts or '\\' in i.filename or not (i.filename in allowed or p.parts[0] == 'assets'):
+                      raise SystemExit('Unexpected path: '+i.filename)
+                  if (i.external_attr >> 16) & 0o170000 == 0o120000:
+                      raise SystemExit('Symlink rejected')
+              if sum(i.file_size for i in files)>50*1024*1024:
+                  raise SystemExit('Archive too large')
+              required = {'index.html','assets/js/auth.js','assets/js/lms.js','assets/css/app.css'}
+              if not required.issubset({i.filename for i in files}):
+                  raise SystemExit('Incomplete frontend archive')
+              for i in files:
+                  p=Path(i.filename)
+                  p.parent.mkdir(parents=True,exist_ok=True)
+                  p.write_bytes(z.read(i))
+          PY
+      - name: Commit extracted files
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m "Extract HLearn frontend"
+          git push
